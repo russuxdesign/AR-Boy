@@ -1,0 +1,1695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>AR Boy</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #fafaf9;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .font-display {
+      font-family: 'Fredoka', 'Inter', sans-serif;
+    }
+
+    #gameCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+
+    /* Subtle pulse for recording indicator */
+    @keyframes recPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .rec-dot-active {
+      animation: recPulse 1s infinite ease-in-out;
+    }
+
+    /* Crisp floating button styles */
+    .hud-pill {
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: transform 0.12s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .hud-pill:active {
+      transform: scale(0.94);
+    }
+
+    .start-btn {
+      transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.16s ease;
+    }
+    .start-btn:hover {
+      transform: translateY(-2px) scale(1.02);
+      box-shadow: 0 18px 36px -10px rgba(234, 179, 8, 0.55);
+    }
+    .start-btn:active {
+      transform: translateY(1px) scale(0.97);
+    }
+
+    /* Toast notification */
+    @keyframes toastIn {
+      from { opacity: 0; transform: translate(-50%, 14px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+    .toast-animate {
+      animation: toastIn 0.25s ease forwards;
+    }
+  </style>
+</head>
+<body class="bg-stone-50 text-stone-900">
+
+  <!-- Hidden video element for live camera feed -->
+  <video id="cameraVideo" playsinline autoplay muted class="hidden"></video>
+
+  <!-- Fullscreen composite canvas (renders camera/fallback + vision debug + AR Boy) -->
+  <canvas id="gameCanvas" class="hidden fixed inset-0 z-0"></canvas>
+
+  <!-- INITIAL SCREEN: Clean, minimalist blank screen with centered 'Begin Run' -->
+  <main id="startScreen" class="fixed inset-0 z-20 flex flex-col items-center justify-center bg-stone-50 px-6">
+    <div class="flex flex-col items-center text-center max-w-sm w-full">
+      <!-- Open-space animated AR Boy idle canvas (no box, no border) -->
+      <div class="mb-2 w-48 h-56 flex items-end justify-center relative">
+        <canvas id="idleCanvas" class="w-full h-full block"></canvas>
+      </div>
+
+      <h1 class="font-display text-5xl sm:text-6xl font-bold tracking-tight text-stone-900 mb-3">
+        AR Boy
+      </h1>
+      <p class="text-stone-500 text-sm sm:text-base mb-8 leading-relaxed">
+        Point your camera at the room. Pan right to keep up as he climbs, vaults, and sprints forever.
+      </p>
+
+      <button id="beginRunBtn" class="start-btn font-display bg-yellow-400 hover:bg-yellow-300 text-stone-950 font-bold text-xl px-10 py-4 rounded-full border-2 border-stone-900 shadow-xl shadow-yellow-400/30 cursor-pointer">
+        Begin Run
+      </button>
+
+      <p id="statusHint" class="mt-6 text-xs text-stone-400 font-medium min-h-[1rem]"></p>
+    </div>
+  </main>
+
+  <!-- ACTIVE AR HUD (shown only when running) -->
+  <div id="hudOverlay" class="hidden fixed inset-0 z-10 pointer-events-none">
+
+    <!-- Top Left: Subtle Debug Edge Toggle & State Pill -->
+    <div class="absolute top-4 left-4 flex items-center gap-2 pointer-events-auto" style="padding-top: env(safe-area-inset-top);">
+      <button id="debugToggleBtn" class="hud-pill flex items-center gap-2 px-3.5 py-2 rounded-full bg-stone-900/65 text-white border border-white/15 text-xs font-semibold shadow-lg cursor-pointer">
+        <span id="debugDot" class="w-2 h-2 rounded-full bg-stone-400"></span>
+        <span>Scan View</span>
+      </button>
+      <div id="modeBadge" class="hidden px-2.5 py-1.5 rounded-full bg-amber-400/90 text-stone-950 text-[11px] font-bold shadow">
+        SIM MODE
+      </div>
+    </div>
+
+    <!-- Top Right: Mute & Record Run Toggle Buttons -->
+    <div class="absolute top-4 right-4 flex items-center gap-2 pointer-events-auto" style="padding-top: env(safe-area-inset-top);">
+      <button id="muteBtn" aria-label="Toggle Sound" class="hud-pill flex items-center justify-center w-9 h-9 rounded-full bg-stone-900/70 text-white border border-white/15 shadow-lg cursor-pointer">
+        <svg id="iconSoundOn" viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <svg id="iconSoundOff" viewBox="0 0 24 24" class="w-4 h-4 hidden text-stone-400" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <line x1="23" y1="9" x2="17" y2="15"></line>
+          <line x1="17" y1="9" x2="23" y2="15"></line>
+        </svg>
+      </button>
+      <button id="recordBtn" class="hud-pill flex items-center gap-2 px-3.5 py-2 rounded-full bg-stone-900/70 text-white border border-white/15 text-xs font-semibold shadow-lg cursor-pointer">
+        <span id="recDot" class="w-2.5 h-2.5 rounded-full bg-red-500"></span>
+        <span id="recLabel">Record Run</span>
+      </button>
+    </div>
+
+    <!-- Bottom Left: Tiny speed/state indicator -->
+    <div class="absolute bottom-5 left-4 flex items-center gap-2 pointer-events-none" style="padding-bottom: env(safe-area-inset-bottom);">
+      <div class="hud-pill px-3 py-1.5 rounded-full bg-stone-900/55 text-white/95 border border-white/10 text-[11px] font-semibold flex items-center gap-2">
+        <span id="arStateText" class="uppercase tracking-wider text-yellow-300">DROP</span>
+        <span class="text-white/40">•</span>
+        <span id="distanceText">0m</span>
+      </div>
+    </div>
+
+    <!-- Bottom Right: Small 'End Run' button -->
+    <div class="absolute bottom-4 right-4 pointer-events-auto" style="padding-bottom: env(safe-area-inset-bottom);">
+      <button id="endRunBtn" class="hud-pill px-4 py-2 rounded-full bg-white/90 hover:bg-white text-stone-950 border border-stone-900/20 text-xs font-bold shadow-lg cursor-pointer">
+        End Run
+      </button>
+    </div>
+  </div>
+
+  <!-- Non-blocking Toast Message -->
+  <div id="toast" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-stone-900/90 text-white text-xs font-medium shadow-xl border border-white/10 whitespace-nowrap toast-animate">
+    Message
+  </div>
+
+  <!-- Save / Share Clip Banner (crucial for Android & mobile browsers that block auto-downloads) -->
+  <div id="saveClipBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-stone-900/95 text-white border border-yellow-400/50 shadow-2xl max-w-[92vw]">
+    <div class="text-xs font-semibold whitespace-nowrap">Clip ready!</div>
+    <button id="shareClipBtn" class="hidden px-3 py-1.5 rounded-full bg-yellow-400 text-stone-950 text-xs font-bold cursor-pointer">
+      Share / Save
+    </button>
+    <button id="previewClipBtn" class="px-3 py-1.5 rounded-full bg-white text-stone-950 text-xs font-bold cursor-pointer">
+      Watch
+    </button>
+    <button id="closeClipBannerBtn" aria-label="Close" class="ml-1 text-stone-400 hover:text-white text-sm font-bold px-1 cursor-pointer">
+      ✕
+    </button>
+  </div>
+
+  <!-- In-page Video Preview Modal (guaranteed fallback: long-press video or use menu to save on Android/iOS) -->
+  <div id="clipModal" class="hidden fixed inset-0 z-50 bg-stone-950/90 flex flex-col items-center justify-center p-4">
+    <div class="w-full max-w-md bg-stone-900 rounded-3xl border border-white/15 p-4 flex flex-col gap-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <span class="text-white font-semibold text-sm">AR Boy Run Recording</span>
+        <button id="closeClipModalBtn" class="text-stone-400 hover:text-white text-lg font-bold px-2 cursor-pointer">✕</button>
+      </div>
+      <video id="clipPreviewVideo" controls playsinline class="w-full max-h-[60vh] rounded-2xl bg-black"></video>
+      <p class="text-stone-400 text-xs text-center">
+        Tap the <strong class="text-white">⋮ menu</strong> on the video (or <strong class="text-white">long-press</strong> it) to download to your device.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * AR Boy - Single-file Mobile-First Web Game
+     * Features:
+     * - Live rear camera feed with graceful simulated room fallback
+     * - Real-time lightweight Sobel/luminance edge detection for surface heightmap
+     * - Camera pan motion tracking (optical column correlation + optional gyroscope)
+     * - Gangly yellow cartoon character with procedural IK-style animation
+     * - MediaRecorder canvas recording with automatic clip download
+     */
+
+    // DOM References
+    const startScreen = document.getElementById('startScreen');
+    const beginRunBtn = document.getElementById('beginRunBtn');
+    const statusHint = document.getElementById('statusHint');
+    const hudOverlay = document.getElementById('hudOverlay');
+    const endRunBtn = document.getElementById('endRunBtn');
+    const recordBtn = document.getElementById('recordBtn');
+    const recDot = document.getElementById('recDot');
+    const recLabel = document.getElementById('recLabel');
+    const muteBtn = document.getElementById('muteBtn');
+    const iconSoundOn = document.getElementById('iconSoundOn');
+    const iconSoundOff = document.getElementById('iconSoundOff');
+    const debugToggleBtn = document.getElementById('debugToggleBtn');
+    const debugDot = document.getElementById('debugDot');
+    const modeBadge = document.getElementById('modeBadge');
+    const arStateText = document.getElementById('arStateText');
+    const distanceText = document.getElementById('distanceText');
+    const toastEl = document.getElementById('toast');
+    const saveClipBanner = document.getElementById('saveClipBanner');
+    const shareClipBtn = document.getElementById('shareClipBtn');
+    const previewClipBtn = document.getElementById('previewClipBtn');
+    const closeClipBannerBtn = document.getElementById('closeClipBannerBtn');
+    const clipModal = document.getElementById('clipModal');
+    const clipPreviewVideo = document.getElementById('clipPreviewVideo');
+    const closeClipModalBtn = document.getElementById('closeClipModalBtn');
+    const videoEl = document.getElementById('cameraVideo');
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const idleCanvas = document.getElementById('idleCanvas');
+    const idleCtx = idleCanvas.getContext('2d');
+
+    // Web Audio Synthesizer (zero external files)
+    let audioCtx = null;
+    let isMuted = false;
+
+    function unlockAudio() {
+      try {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) audioCtx = new AC();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+      } catch (_) {}
+    }
+
+    function playGrunt(intensity = 1) {
+      if (isMuted || !audioCtx || audioCtx.state !== 'running') return;
+      try {
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const sub = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
+        const gain = audioCtx.createGain();
+
+        const pitchBase = 105 + Math.random() * 28 + intensity * 18;
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(pitchBase, now);
+        osc.frequency.exponentialRampToValueAtTime(pitchBase * 0.62, now + 0.14);
+
+        sub.type = 'triangle';
+        sub.frequency.setValueAtTime(pitchBase * 0.5, now);
+        sub.frequency.exponentialRampToValueAtTime(pitchBase * 0.32, now + 0.14);
+
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(420 + Math.random() * 140, now);
+        filter.frequency.exponentialRampToValueAtTime(240, now + 0.15);
+        filter.Q.value = 3.2;
+
+        const vol = Math.min(0.22, 0.11 * intensity);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(vol, now + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+        osc.connect(filter);
+        sub.connect(filter);
+        filter.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(now);
+        sub.start(now);
+        osc.stop(now + 0.18);
+        sub.stop(now + 0.18);
+      } catch (_) {}
+    }
+
+    function playThud(strength = 1) {
+      if (isMuted || !audioCtx || audioCtx.state !== 'running') return;
+      try {
+        const now = audioCtx.currentTime;
+        const s = Math.max(0.35, Math.min(1.6, strength));
+
+        // Low-end punch
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(115 * s, now);
+        osc.frequency.exponentialRampToValueAtTime(34, now + 0.18);
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(Math.min(0.45, 0.24 * s), now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.24);
+
+        // Short filtered noise burst for impact slap
+        const bufSize = Math.floor(audioCtx.sampleRate * 0.09);
+        const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+        }
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buf;
+        const nFilter = audioCtx.createBiquadFilter();
+        nFilter.type = 'lowpass';
+        nFilter.frequency.setValueAtTime(320 + s * 180, now);
+        const nGain = audioCtx.createGain();
+        nGain.gain.setValueAtTime(0.14 * s, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+        noise.connect(nFilter);
+        nFilter.connect(nGain);
+        nGain.connect(audioCtx.destination);
+        noise.start(now);
+      } catch (_) {}
+    }
+
+    // Offscreen Vision Processing Canvas (kept small for smooth 60fps mobile perf)
+    const VISION_W = 128;
+    const VISION_H = 72;
+    const visionCanvas = document.createElement('canvas');
+    visionCanvas.width = VISION_W;
+    visionCanvas.height = VISION_H;
+    const visionCtx = visionCanvas.getContext('2d', { willReadFrequently: true });
+
+    // Game & System State
+    let isRunning = false;
+    let useFallback = false;
+    let showDebug = false;
+    let mediaStream = null;
+    let animationId = null;
+    let lastTime = 0;
+
+    // Recording State
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let isRecording = false;
+    let lastClipUrl = null;
+    let lastClipBlob = null;
+    let lastClipFile = null;
+    let lastClipFilename = '';
+    let edgeMap = new Float32Array(VISION_W * VISION_H);
+    let surfaceHeightNorm = new Float32Array(VISION_W); // 0 = top, 1 = bottom
+    let smoothedSurface = new Float32Array(VISION_W);
+    for (let i = 0; i < VISION_W; i++) {
+      surfaceHeightNorm[i] = 0.78;
+      smoothedSurface[i] = 0.78;
+    }
+
+    // Camera Pan & Speed Matching
+    let cameraPanVelocity = 0; // positive = user moving camera right
+    let gyroPanBoost = 0;
+    let prevAlpha = null;
+    let worldScrollX = 0;
+    let totalDistance = 0;
+    let isPointerDown = false;
+    let lastPointerX = 0;
+
+    // Simulated Room Fallback Obstacles
+    const fallbackObstacles = [];
+    function initFallbackObstacles() {
+      fallbackObstacles.length = 0;
+      let cursor = -100;
+      const types = ['books', 'shelf', 'mug', 'box', 'plant', 'gap'];
+      for (let i = 0; i < 40; i++) {
+        const type = types[i % types.length];
+        const w = type === 'shelf' ? 220 : type === 'gap' ? 110 : 90 + (i * 37) % 90;
+        const h =
+          type === 'shelf' ? 170 :
+          type === 'books' ? 120 + (i * 23) % 70 :
+          type === 'box' ? 105 :
+          type === 'mug' ? 75 :
+          type === 'plant' ? 140 : 0;
+        fallbackObstacles.push({
+          x: cursor,
+          w,
+          h,
+          type,
+          color:
+            type === 'books' ? ['#dc2626', '#2563eb', '#16a34a', '#d97706'][i % 4] :
+            type === 'shelf' ? '#78350f' :
+            type === 'box' ? '#b45309' :
+            type === 'mug' ? '#e7e5e4' :
+            type === 'plant' ? '#15803d' : 'transparent'
+        });
+        cursor += w + 40 + (i * 19) % 70;
+      }
+    }
+
+    // Particle dust puffs for footfalls & landings
+    const dustParticles = [];
+    function spawnDust(x, y, count = 4, speedScale = 1) {
+      for (let i = 0; i < count; i++) {
+        dustParticles.push({
+          x,
+          y,
+          vx: (Math.random() - 0.7) * 80 * speedScale,
+          vy: (-Math.random() * 70 - 15) * speedScale,
+          life: 0.35 + Math.random() * 0.25,
+          maxLife: 0.6,
+          r: 2.5 + Math.random() * 4.5
+        });
+      }
+    }
+
+    // AR Boy Character State
+    const boy = {
+      x: 90,
+      y: -60,
+      vx: 110,
+      vy: 0,
+      grounded: false,
+      state: 'DROP', // DROP | WALK | SPRINT | CROUCH | JUMP | CLIMB | FALL | LAND
+      cycle: 0,
+      facing: 1,
+      lean: 0,
+      blinkTimer: 2.5,
+      isBlinking: false,
+      stretchY: 1,
+      squashX: 1,
+      jumpCooldown: 0,
+      crouchTimer: 0,
+      pendingJumpVy: 0,
+      climbTargetY: 0,
+      climbTimer: 0,
+      gruntTimer: 0,
+      fallStartY: 0,
+      maxFallVy: 0,
+      landRecovery: 0
+    };
+
+    function resetBoy() {
+      boy.x = Math.max(54, window.innerWidth * 0.14);
+      boy.y = -48;
+      boy.vx = 100;
+      boy.vy = 0;
+      boy.grounded = false;
+      boy.state = 'DROP';
+      boy.cycle = 0;
+      boy.lean = 0.1;
+      boy.stretchY = 1.15;
+      boy.squashX = 0.88;
+      boy.jumpCooldown = 0;
+      boy.crouchTimer = 0;
+      boy.pendingJumpVy = 0;
+      boy.climbTargetY = 0;
+      boy.climbTimer = 0;
+      boy.gruntTimer = 0;
+      boy.fallStartY = -48;
+      boy.maxFallVy = 0;
+      boy.landRecovery = 0;
+      totalDistance = 0;
+      cameraPanVelocity = 0;
+      worldScrollX = 0;
+      dustParticles.length = 0;
+    }
+
+    // Start Screen Idle Animation Loop
+    let idleAnimId = null;
+    let idleTime = 0;
+    let idleBlinkTimer = 2.4;
+    let idleBlinking = false;
+    let waveTimer = 2.2;
+    let waveProgress = 0; // 0 = arms crossed, 0..1 = waving
+
+    function resizeIdleCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = idleCanvas.getBoundingClientRect();
+      const w = Math.max(180, Math.floor(rect.width || 192));
+      const h = Math.max(210, Math.floor(rect.height || 224));
+      idleCanvas.width = w * dpr;
+      idleCanvas.height = h * dpr;
+      idleCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function drawIdleARBoy(targetCtx, w, h, t) {
+      targetCtx.clearRect(0, 0, w, h);
+      const x = w * 0.5;
+      const y = h - 22;
+
+      const breath = Math.sin(t * 2.2) * 2.2;
+      const footTap = Math.max(0, Math.sin(t * 4.4)) * Math.sin(t * 0.7) > 0.45 ? 1 : 0;
+
+      // Smooth wave cycle
+      const isWaving = waveProgress > 0.01;
+
+      targetCtx.save();
+      targetCtx.translate(x, y);
+
+      // Soft grounded elliptical shadow
+      const shadowScale = 1 + breath * 0.015;
+      targetCtx.fillStyle = 'rgba(28, 25, 23, 0.16)';
+      targetCtx.beginPath();
+      targetCtx.ellipse(0, 4, 34 * shadowScale, 8.5 * shadowScale, 0, 0, Math.PI * 2);
+      targetCtx.fill();
+
+      // Slight larger scale on start screen
+      targetCtx.scale(1.85, 1.85);
+
+      const hipX = 0;
+      const hipY = -36 - breath * 0.4;
+      const shoulderX = hipX;
+      const shoulderY = hipY - 27 - breath * 0.5;
+
+      function limb(ax, ay, jx, jy, ex, ey, color, width) {
+        targetCtx.strokeStyle = '#18181b';
+        targetCtx.lineWidth = width + 2.4;
+        targetCtx.lineCap = 'round';
+        targetCtx.lineJoin = 'round';
+        targetCtx.beginPath();
+        targetCtx.moveTo(ax, ay);
+        targetCtx.lineTo(jx, jy);
+        targetCtx.lineTo(ex, ey);
+        targetCtx.stroke();
+
+        targetCtx.strokeStyle = color;
+        targetCtx.lineWidth = width;
+        targetCtx.beginPath();
+        targetCtx.moveTo(ax, ay);
+        targetCtx.lineTo(jx, jy);
+        targetCtx.lineTo(ex, ey);
+        targetCtx.stroke();
+      }
+
+      // Legs (tall, gangly 90s SCUD-like stance)
+      // Left leg (planted slightly out)
+      limb(hipX - 5, hipY, hipX - 10, hipY + 18, hipX - 11, -2, '#27272a', 5.2);
+      // Right leg (subtle occasional foot tap)
+      const tapLift = footTap * 2.5;
+      limb(hipX + 5, hipY, hipX + 10, hipY + 18, hipX + 12, -2 - tapLift, '#18181b', 5.2);
+
+      // Oversized dark rounded boots with yellow highlight rim
+      function drawBoot(bx, by, flip = 1) {
+        targetCtx.save();
+        targetCtx.translate(bx, by);
+        targetCtx.fillStyle = '#18181b';
+        targetCtx.strokeStyle = '#09090b';
+        targetCtx.lineWidth = 1.6;
+        targetCtx.beginPath();
+        targetCtx.ellipse(flip * 4, 1, 9, 4.5, 0, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+        // subtle yellow toe stripe
+        targetCtx.strokeStyle = '#facc15';
+        targetCtx.lineWidth = 1.4;
+        targetCtx.beginPath();
+        targetCtx.moveTo(flip * 4, -1.5);
+        targetCtx.lineTo(flip * 9, -0.5);
+        targetCtx.stroke();
+        targetCtx.restore();
+      }
+      drawBoot(hipX - 11, -2, -1);
+      drawBoot(hipX + 12, -2 - tapLift, 1);
+
+      // Tight segmented robotic-scarecrow torso (dark + yellow accents, NO heart/guns)
+      targetCtx.fillStyle = '#18181b';
+      targetCtx.strokeStyle = '#09090b';
+      targetCtx.lineWidth = 2;
+      targetCtx.beginPath();
+      targetCtx.moveTo(shoulderX - 10, shoulderY);
+      targetCtx.lineTo(shoulderX + 10, shoulderY);
+      targetCtx.lineTo(hipX + 6.5, hipY);
+      targetCtx.lineTo(hipX - 6.5, hipY);
+      targetCtx.closePath();
+      targetCtx.fill();
+      targetCtx.stroke();
+
+      // Sleek yellow chest/rib accent plates (clean SCUD-inspired silhouette)
+      targetCtx.fillStyle = '#facc15';
+      targetCtx.beginPath();
+      targetCtx.moveTo(shoulderX - 7.5, shoulderY + 3.5);
+      targetCtx.lineTo(shoulderX + 7.5, shoulderY + 3.5);
+      targetCtx.lineTo(shoulderX + 5, shoulderY + 12);
+      targetCtx.lineTo(shoulderX - 5, shoulderY + 12);
+      targetCtx.closePath();
+      targetCtx.fill();
+      // Narrow waist band
+      targetCtx.fillRect(hipX - 6, hipY - 4, 12, 2.8);
+
+      // Neck
+      targetCtx.strokeStyle = '#facc15';
+      targetCtx.lineWidth = 4.2;
+      targetCtx.beginPath();
+      targetCtx.moveTo(shoulderX, shoulderY);
+      targetCtx.lineTo(shoulderX, shoulderY - 6);
+      targetCtx.stroke();
+
+      // Smooth bright-yellow angular 90s head
+      const headX = shoulderX;
+      const headY = shoulderY - 15 - breath * 0.25;
+      targetCtx.fillStyle = '#fde047';
+      targetCtx.strokeStyle = '#18181b';
+      targetCtx.lineWidth = 2.2;
+      targetCtx.beginPath();
+      targetCtx.arc(headX, headY, 12, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.stroke();
+
+      // Visor / brow contour shading
+      targetCtx.fillStyle = 'rgba(202, 138, 4, 0.35)';
+      targetCtx.beginPath();
+      targetCtx.arc(headX, headY - 1, 11.2, Math.PI * 1.05, Math.PI * 1.95);
+      targetCtx.fill();
+      targetCtx.strokeStyle = '#18181b';
+      targetCtx.lineWidth = 1.6;
+      targetCtx.beginPath();
+      targetCtx.moveTo(headX - 8.5, headY - 3.5);
+      targetCtx.lineTo(headX + 8.5, headY - 3.5);
+      targetCtx.stroke();
+
+      // Expressive angular dark eyes
+      if (!idleBlinking) {
+        targetCtx.fillStyle = '#18181b';
+        // Left eye
+        targetCtx.beginPath();
+        targetCtx.moveTo(headX - 6.5, headY - 2);
+        targetCtx.lineTo(headX - 2, headY - 1.2);
+        targetCtx.lineTo(headX - 2.5, headY + 2.2);
+        targetCtx.lineTo(headX - 6.2, headY + 1.5);
+        targetCtx.closePath();
+        targetCtx.fill();
+        // Right eye
+        targetCtx.beginPath();
+        targetCtx.moveTo(headX + 2, headY - 1.2);
+        targetCtx.lineTo(headX + 6.5, headY - 2);
+        targetCtx.lineTo(headX + 6.2, headY + 1.5);
+        targetCtx.lineTo(headX + 2.5, headY + 2.2);
+        targetCtx.closePath();
+        targetCtx.fill();
+      } else {
+        targetCtx.strokeStyle = '#18181b';
+        targetCtx.lineWidth = 1.8;
+        targetCtx.beginPath();
+        targetCtx.moveTo(headX - 6.5, headY);
+        targetCtx.lineTo(headX - 2, headY);
+        targetCtx.moveTo(headX + 2, headY);
+        targetCtx.lineTo(headX + 6.5, headY);
+        targetCtx.stroke();
+      }
+
+      // Arms: crossed casually by default; right arm uncrosses to wave warmly
+      // Left arm (stays folded across chest)
+      limb(shoulderX - 9, shoulderY + 2, shoulderX - 15, shoulderY + 14, shoulderX + 6, shoulderY + 13, '#facc15', 4.4);
+      targetCtx.fillStyle = '#18181b';
+      targetCtx.beginPath();
+      targetCtx.arc(shoulderX + 6, shoulderY + 13, 3.6, 0, Math.PI * 2);
+      targetCtx.fill();
+
+      // Right arm (crossed by default, waves upward when waving)
+      if (!isWaving) {
+        limb(shoulderX + 9, shoulderY + 2, shoulderX + 15, shoulderY + 13, shoulderX - 5, shoulderY + 16, '#eab308', 4.4);
+        targetCtx.fillStyle = '#18181b';
+        targetCtx.beginPath();
+        targetCtx.arc(shoulderX - 5, shoulderY + 16, 3.6, 0, Math.PI * 2);
+        targetCtx.fill();
+      } else {
+        const waveAngle = Math.sin(t * 14) * 0.45 * waveProgress;
+        const elbowX = shoulderX + 18 * waveProgress + 12 * (1 - waveProgress);
+        const elbowY = shoulderY - 8 * waveProgress + 12 * (1 - waveProgress);
+        const handX = elbowX + Math.sin(waveAngle) * 14 + 4;
+        const handY = elbowY - Math.cos(waveAngle) * 14 - 4;
+        limb(shoulderX + 9, shoulderY + 2, elbowX, elbowY, handX, handY, '#facc15', 4.4);
+        targetCtx.fillStyle = '#18181b';
+        targetCtx.beginPath();
+        targetCtx.arc(handX, handY, 3.8, 0, Math.PI * 2);
+        targetCtx.fill();
+      }
+
+      targetCtx.restore();
+    }
+
+    let lastIdleTime = performance.now();
+    function idleLoop(now) {
+      if (isRunning) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastIdleTime) / 1000));
+      lastIdleTime = now;
+      idleTime += dt;
+
+      idleBlinkTimer -= dt;
+      if (idleBlinkTimer <= 0) {
+        idleBlinking = !idleBlinking;
+        idleBlinkTimer = idleBlinking ? 0.13 : 2.3 + Math.random() * 2.5;
+      }
+
+      waveTimer -= dt;
+      if (waveTimer <= -1.8) {
+        waveTimer = 3.2 + Math.random() * 2.4;
+      }
+      const targetWave = waveTimer < 0 ? 1 : 0;
+      waveProgress += (targetWave - waveProgress) * Math.min(1, dt * 8);
+
+      const rect = idleCanvas.getBoundingClientRect();
+      const w = Math.max(180, Math.floor(rect.width || 192));
+      const h = Math.max(210, Math.floor(rect.height || 224));
+      drawIdleARBoy(idleCtx, w, h, idleTime);
+
+      idleAnimId = requestAnimationFrame(idleLoop);
+    }
+
+    // Missing helpers & vision buffer
+    let prevLuma = new Float32Array(VISION_W * VISION_H);
+    let toastTimer = null;
+
+    function showToast(msg) {
+      if (!toastEl) return;
+      toastEl.textContent = msg;
+      toastEl.classList.remove('hidden');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastEl.classList.add('hidden');
+      }, 3200);
+    }
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function handleOrientation(e) {
+      if (e.alpha == null) return;
+      if (prevAlpha !== null) {
+        let delta = prevAlpha - e.alpha;
+        if (delta > 180) delta -= 360;
+        if (delta < -180) delta += 360;
+        if (Math.abs(delta) > 0.3 && Math.abs(delta) < 35) {
+          gyroPanBoost = Math.max(gyroPanBoost, Math.abs(delta) * 28);
+        }
+      }
+      prevAlpha = e.alpha;
+    }
+
+    window.addEventListener('resize', () => {
+      if (isRunning) resizeCanvas();
+      else resizeIdleCanvas();
+    });
+
+    // MediaRecorder: Record the composite canvas (with Android & mobile download support)
+    function startRecording() {
+      try {
+        // Hide any previous clip banner
+        saveClipBanner.classList.add('hidden');
+        if (lastClipUrl) {
+          URL.revokeObjectURL(lastClipUrl);
+          lastClipUrl = null;
+        }
+        lastClipBlob = null;
+        lastClipFile = null;
+
+        const stream = canvas.captureStream(30);
+        // Pick a MIME type the browser genuinely supports
+        const mimeTypes = [
+          'video/mp4',
+          'video/webm;codecs=vp8',
+          'video/webm;codecs=vp9',
+          'video/webm'
+        ];
+        const requestedMime = mimeTypes.find(t => {
+          try { return MediaRecorder.isTypeSupported(t); } catch (_) { return false; }
+        }) || '';
+
+        recordedChunks = [];
+        mediaRecorder = new MediaRecorder(stream, requestedMime ? { mimeType: requestedMime } : undefined);
+
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+        };
+
+        mediaRecorder.onstop = () => {
+          if (recordedChunks.length === 0) {
+            showToast('No video data captured — try recording a bit longer');
+            return;
+          }
+
+          // Use the ACTUAL mimeType produced by MediaRecorder (prevents corrupt/unsavable files)
+          const actualMime = (recordedChunks[0] && recordedChunks[0].type) || mediaRecorder.mimeType || requestedMime || 'video/webm';
+          const isMp4 = actualMime.toLowerCase().includes('mp4');
+          const ext = isMp4 ? 'mp4' : 'webm';
+          lastClipFilename = `ar-boy-run-${Date.now()}.${ext}`;
+
+          const blob = new Blob(recordedChunks, { type: actualMime });
+          lastClipBlob = blob;
+          const url = URL.createObjectURL(blob);
+          lastClipUrl = url;
+
+          try {
+            lastClipFile = new File([blob], lastClipFilename, { type: actualMime });
+          } catch (_) {
+            lastClipFile = null;
+          }
+
+          // Wire up Download, Watch, and Share buttons
+          const canShareFile = !!(lastClipFile && navigator.canShare && navigator.canShare({ files: [lastClipFile] }));
+          shareClipBtn.classList.toggle('hidden', !canShareFile);
+          clipPreviewVideo.src = url;
+          saveClipBanner.classList.remove('hidden');
+
+          const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+          if (!isMobile) {
+            triggerDirectDownload(url, lastClipFilename);
+          }
+
+          // Keep URL alive for 5 minutes so mobile users have plenty of time to save/share
+          setTimeout(() => {
+            if (lastClipUrl === url) {
+              URL.revokeObjectURL(url);
+              lastClipUrl = null;
+            }
+          }, 300000);
+
+          showToast(isMobile ? 'Clip ready! Tap Watch to view and save' : 'Clip saved!');
+        };
+
+        // Pass timeslice (250ms) so mobile browsers flush chunks reliably
+        mediaRecorder.start(250);
+        isRecording = true;
+        recLabel.textContent = 'Recording';
+        recDot.classList.add('rec-dot-active');
+        recordBtn.classList.add('border-red-500/60', 'bg-red-950/75');
+        showToast('Recording started');
+      } catch (err) {
+        showToast('Recording not supported on this browser');
+      }
+    }
+
+    function stopRecording() {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        try {
+          if (mediaRecorder.state === 'recording' && typeof mediaRecorder.requestData === 'function') {
+            mediaRecorder.requestData();
+          }
+          mediaRecorder.stop();
+        } catch (_) {}
+      }
+      isRecording = false;
+      recLabel.textContent = 'Record Run';
+      recDot.classList.remove('rec-dot-active');
+      recordBtn.classList.remove('border-red-500/60', 'bg-red-950/75');
+    }
+
+    function triggerDirectDownload(url, filename) {
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = url;
+      a.download = filename || `ar-boy-run-${Date.now()}.webm`;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        if (a.parentNode) document.body.removeChild(a);
+      }, 200);
+    }
+
+    closeClipBannerBtn.addEventListener('click', () => {
+      saveClipBanner.classList.add('hidden');
+    });
+
+    previewClipBtn.addEventListener('click', () => {
+      if (!lastClipUrl) {
+        showToast('No video clip available');
+        return;
+      }
+      clipPreviewVideo.src = lastClipUrl;
+      clipModal.classList.remove('hidden');
+    });
+
+    closeClipModalBtn.addEventListener('click', () => {
+      clipPreviewVideo.pause();
+      clipModal.classList.add('hidden');
+    });
+
+    shareClipBtn.addEventListener('click', async () => {
+      if (!lastClipFile || !navigator.share) return;
+      try {
+        await navigator.share({
+          files: [lastClipFile],
+          title: 'AR Boy Run'
+        });
+      } catch (_) {
+        // User canceled share sheet
+      }
+    });
+
+    // Request Camera & Start Game
+    async function beginRun() {
+      unlockAudio();
+      statusHint.textContent = 'Starting camera...';
+      useFallback = false;
+
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            },
+            audio: false
+          });
+          videoEl.srcObject = mediaStream;
+          await videoEl.play();
+        } catch (err) {
+          useFallback = true;
+          showToast('Camera unavailable — running in Simulated Room mode');
+        }
+      } else {
+        useFallback = true;
+        showToast('No camera detected — running in Simulated Room mode');
+      }
+
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm === 'granted') {
+            window.addEventListener('deviceorientation', handleOrientation);
+          }
+        } catch (_) {
+          // Ignore gyroscope denial gracefully
+        }
+      } else {
+        window.addEventListener('deviceorientation', handleOrientation);
+      }
+
+      if (useFallback) {
+        initFallbackObstacles();
+        modeBadge.classList.remove('hidden');
+      } else {
+        modeBadge.classList.add('hidden');
+      }
+
+      statusHint.textContent = '';
+      startScreen.classList.add('hidden');
+      canvas.classList.remove('hidden');
+      hudOverlay.classList.remove('hidden');
+
+      if (idleAnimId) {
+        cancelAnimationFrame(idleAnimId);
+        idleAnimId = null;
+      }
+
+      resizeCanvas();
+      resetBoy();
+      isRunning = true;
+      lastTime = performance.now();
+      animationId = requestAnimationFrame(gameLoop);
+    }
+
+    // Stop Camera, Stop Recording, Return to Blank Start Screen
+    function endRun() {
+      isRunning = false;
+      if (animationId) {
+        cancelAnimationFrame(animationId);
+        animationId = null;
+      }
+
+      if (isRecording) {
+        stopRecording();
+      }
+
+      if (mediaStream) {
+        mediaStream.getTracks().forEach(t => t.stop());
+        mediaStream = null;
+      }
+      videoEl.srcObject = null;
+      window.removeEventListener('deviceorientation', handleOrientation);
+      prevAlpha = null;
+
+      canvas.classList.add('hidden');
+      hudOverlay.classList.add('hidden');
+      startScreen.classList.remove('hidden');
+
+      resizeIdleCanvas();
+      lastIdleTime = performance.now();
+      idleAnimId = requestAnimationFrame(idleLoop);
+    }
+
+    // Event Listeners (using Android-friendly startRecording/stopRecording defined above)
+    beginRunBtn.addEventListener('click', beginRun);
+    endRunBtn.addEventListener('click', endRun);
+    muteBtn.addEventListener('click', () => {
+      isMuted = !isMuted;
+      iconSoundOn.classList.toggle('hidden', isMuted);
+      iconSoundOff.classList.toggle('hidden', !isMuted);
+      if (!isMuted) unlockAudio();
+    });
+    recordBtn.addEventListener('click', () => {
+      if (!isRecording) startRecording();
+      else stopRecording();
+    });
+    debugToggleBtn.addEventListener('click', () => {
+      showDebug = !showDebug;
+      debugDot.className = showDebug
+        ? 'w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]'
+        : 'w-2 h-2 rounded-full bg-stone-400';
+    });
+
+    /**
+     * Draw Simulated Room Fallback (when camera is unavailable)
+     */
+    function drawFallbackRoom(w, h) {
+      // Soft indoor wall gradient
+      const wallGrad = ctx.createLinearGradient(0, 0, 0, h);
+      wallGrad.addColorStop(0, '#f5f5f4');
+      wallGrad.addColorStop(0.75, '#e7e5e4');
+      wallGrad.addColorStop(1, '#d6d3d1');
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Floor / table surface
+      const floorY = h * 0.78;
+      ctx.fillStyle = '#a8a29e';
+      ctx.fillRect(0, floorY, w, h - floorY);
+      ctx.fillStyle = '#78716c';
+      ctx.fillRect(0, floorY, w, 4);
+
+      // Draw scrolling obstacles (books, shelves, mugs, boxes, plants)
+      for (const obs of fallbackObstacles) {
+        const sx = obs.x - worldScrollX;
+        if (sx + obs.w < -120 || sx > w + 120) continue;
+
+        if (obs.type === 'gap') {
+          ctx.fillStyle = '#292524';
+          ctx.fillRect(sx, floorY, obs.w, h - floorY);
+          continue;
+        }
+
+        const topY = floorY - obs.h;
+        ctx.fillStyle = obs.color;
+        ctx.strokeStyle = '#1c1917';
+        ctx.lineWidth = 2;
+
+        if (obs.type === 'books') {
+          const stackCount = Math.max(2, Math.floor(obs.h / 26));
+          const bh = obs.h / stackCount;
+          for (let b = 0; b < stackCount; b++) {
+            ctx.fillStyle = ['#dc2626', '#2563eb', '#16a34a', '#d97706'][(b + Math.floor(obs.x)) % 4];
+            ctx.fillRect(sx + (b % 2) * 4, floorY - (b + 1) * bh, obs.w - (b % 2) * 8, bh - 1);
+            ctx.strokeRect(sx + (b % 2) * 4, floorY - (b + 1) * bh, obs.w - (b % 2) * 8, bh - 1);
+          }
+        } else if (obs.type === 'shelf') {
+          ctx.fillStyle = '#78350f';
+          ctx.fillRect(sx, topY, obs.w, 16);
+          ctx.strokeRect(sx, topY, obs.w, 16);
+          ctx.fillStyle = '#451a03';
+          ctx.fillRect(sx + 10, topY + 16, 12, obs.h - 16);
+          ctx.fillRect(sx + obs.w - 22, topY + 16, 12, obs.h - 16);
+        } else {
+          ctx.fillRect(sx, topY, obs.w, obs.h);
+          ctx.strokeRect(sx, topY, obs.w, obs.h);
+        }
+      }
+    }
+
+    /**
+     * Lightweight real-time computer vision edge & surface heightmap detection
+     */
+    function processVision(w, h) {
+      if (useFallback || videoEl.readyState < 2) {
+        // Populate surfaceHeightNorm from simulated room obstacles
+        const floorNorm = 0.78;
+        for (let x = 0; x < VISION_W; x++) {
+          const wx = (x / (VISION_W - 1)) * w + worldScrollX;
+          let norm = floorNorm;
+          for (const obs of fallbackObstacles) {
+            if (wx >= obs.x && wx <= obs.x + obs.w) {
+              if (obs.type === 'gap') {
+                norm = 1.15;
+              } else {
+                norm = Math.min(norm, (h * floorNorm - obs.h) / h);
+              }
+            }
+          }
+          surfaceHeightNorm[x] = norm;
+          smoothedSurface[x] += (surfaceHeightNorm[x] - smoothedSurface[x]) * 0.35;
+        }
+        return;
+      }
+
+      try {
+        visionCtx.drawImage(videoEl, 0, 0, VISION_W, VISION_H);
+        const img = visionCtx.getImageData(0, 0, VISION_W, VISION_H).data;
+        const currLuma = new Float32Array(VISION_W * VISION_H);
+
+        for (let i = 0, p = 0; i < currLuma.length; i++, p += 4) {
+          currLuma[i] = img[p] * 0.299 + img[p + 1] * 0.587 + img[p + 2] * 0.114;
+        }
+
+        // Estimate horizontal camera pan velocity via column brightness shift
+        let shiftSum = 0;
+        let shiftCount = 0;
+        const midY = Math.floor(VISION_H * 0.5);
+        for (let x = 4; x < VISION_W - 4; x += 2) {
+          const idx = midY * VISION_W + x;
+          const dx = currLuma[idx + 1] - currLuma[idx - 1];
+          const dt = currLuma[idx] - prevLuma[idx];
+          if (Math.abs(dx) > 12) {
+            shiftSum += -(dt / dx);
+            shiftCount++;
+          }
+        }
+        if (shiftCount > 4) {
+          const estPan = (shiftSum / shiftCount) * 140;
+          if (estPan > 15 && estPan < 500) {
+            cameraPanVelocity = Math.max(cameraPanVelocity, estPan);
+          }
+        }
+        if (Math.abs(gyroPanBoost) > 1) {
+          cameraPanVelocity = Math.max(cameraPanVelocity, gyroPanBoost);
+          gyroPanBoost *= 0.8;
+        }
+
+        // Find highest strong horizontal edge per column as the walkable surface
+        for (let x = 0; x < VISION_W; x++) {
+          let bestY = Math.floor(VISION_H * 0.78);
+          let maxGrad = 26;
+          for (let y = Math.floor(VISION_H * 0.22); y < Math.floor(VISION_H * 0.88); y++) {
+            const idx = y * VISION_W + x;
+            const gy = Math.abs(currLuma[idx + VISION_W] - currLuma[idx - VISION_W]);
+            edgeMap[idx] = gy;
+            if (gy > maxGrad) {
+              maxGrad = gy;
+              bestY = y;
+              break; // take top-most strong edge
+            }
+          }
+          surfaceHeightNorm[x] = bestY / VISION_H;
+          smoothedSurface[x] += (surfaceHeightNorm[x] - smoothedSurface[x]) * 0.22;
+        }
+
+        prevLuma.set(currLuma);
+      } catch (_) {
+        // Ignore transient video frame read errors
+      }
+    }
+
+    /**
+     * Sample the smoothed surface Y position in screen pixels for any X coordinate
+     */
+    function getSurfaceY(screenX, h, w) {
+      const clampedX = Math.max(0, Math.min(w, screenX));
+      const fx = (clampedX / Math.max(1, w)) * (VISION_W - 1);
+      const x0 = Math.floor(fx);
+      const x1 = Math.min(VISION_W - 1, x0 + 1);
+      const t = fx - x0;
+      const norm = smoothedSurface[x0] * (1 - t) + smoothedSurface[x1] * t;
+      return norm * h;
+    }
+
+    /**
+     * Update AR Boy Physics, AI Traversal & Effortful State Machine
+     */
+    function updateBoy(dt, w, h) {
+      boy.jumpCooldown = Math.max(0, boy.jumpCooldown - dt);
+      boy.gruntTimer = Math.max(0, boy.gruntTimer - dt);
+      boy.landRecovery = Math.max(0, boy.landRecovery - dt);
+
+      // Blinking
+      boy.blinkTimer -= dt;
+      if (boy.blinkTimer <= 0) {
+        boy.isBlinking = !boy.isBlinking;
+        boy.blinkTimer = boy.isBlinking ? 0.13 : 2.5 + Math.random() * 2.8;
+      }
+
+      // Sample ground directly under feet & just ahead
+      const groundNow = getSurfaceY(boy.x, h, w);
+      const groundAhead = getSurfaceY(boy.x + 28, h, w);
+      const stepDiff = groundNow - groundAhead; // positive = obstacle ahead higher than feet
+
+      // Speed matching with camera panning right
+      const panBoost = Math.max(0, cameraPanVelocity);
+      const isFastPan = panBoost > 135;
+      const targetVx = Math.min(390, 92 + panBoost * 0.95);
+
+      // Handle Crouch-Anticipation before jumping
+      if (boy.state === 'CROUCH') {
+        boy.crouchTimer -= dt;
+        boy.vx *= 0.85;
+        boy.squashX = 1.18;
+        boy.stretchY = 0.78;
+        if (boy.crouchTimer <= 0) {
+          boy.vy = boy.pendingJumpVy;
+          boy.vx = Math.max(105, targetVx * 0.9);
+          boy.grounded = false;
+          boy.state = 'JUMP';
+          boy.stretchY = 1.24;
+          boy.squashX = 0.82;
+          boy.fallStartY = boy.y;
+          boy.maxFallVy = 0;
+          spawnDust(boy.x, boy.y, 6, 1.1);
+          playGrunt(1.0);
+        }
+      } else if (boy.state === 'CLIMB') {
+        // Effortful slow ladder/wall scale up vertical blocker
+        boy.climbTimer += dt;
+        const reachPulse = Math.max(0.25, Math.sin(boy.cycle * 1.15) * 0.5 + 0.5);
+        const hoistSpeed = 48 + reachPulse * 38; // noticeably slower than jumping
+        boy.y -= hoistSpeed * dt;
+        boy.vx = 0;
+        boy.vy = 0;
+        // Keep him pressed right against the vertical wall face while climbing
+        boy.x += (boy.climbTargetX - 8 - boy.x) * Math.min(1, dt * 10);
+        if (boy.gruntTimer <= 0) {
+          playGrunt(0.8);
+          boy.gruntTimer = 0.58;
+        }
+        // Finished hoisting over the top edge
+        if (boy.y <= boy.climbTargetY + 4 || boy.climbTimer > 5.0) {
+          boy.y = boy.climbTargetY;
+          boy.x = boy.climbTargetX + 6;
+          boy.grounded = true;
+          boy.state = 'LAND';
+          boy.landRecovery = 0.28;
+          boy.vx = Math.max(70, targetVx * 0.5);
+          boy.squashX = 1.16;
+          boy.stretchY = 0.84;
+          spawnDust(boy.x, boy.y, 5, 0.85);
+        }
+      } else {
+        // Normal horizontal acceleration
+        if (boy.grounded) {
+          const speedPenalty = boy.landRecovery > 0 ? 0.55 : 1.0;
+          boy.vx += (targetVx * speedPenalty - boy.vx) * Math.min(1, dt * 6);
+          if (boy.landRecovery <= 0) {
+            boy.state = isFastPan || boy.vx > 195 ? 'SPRINT' : 'WALK';
+          }
+        }
+
+        // Obstacle interaction: jump short blockers, climb tall vertical blockers like a ladder
+        if (boy.grounded && stepDiff > 18 && stepDiff < 62 && boy.jumpCooldown <= 0 && boy.landRecovery <= 0) {
+          boy.state = 'CROUCH';
+          boy.crouchTimer = 0.14;
+          boy.pendingJumpVy = -Math.min(480, 300 + stepDiff * 2.5);
+          boy.jumpCooldown = 0.55;
+        } else if (boy.grounded && stepDiff >= 62 && boy.jumpCooldown <= 0) {
+          boy.state = 'CLIMB';
+          boy.climbTargetY = groundAhead;
+          boy.climbTargetX = boy.x + 28;
+          boy.climbTimer = 0;
+          boy.grounded = false;
+          boy.jumpCooldown = 0.7;
+          playGrunt(0.95);
+          boy.gruntTimer = 0.55;
+        } else {
+          // Gravity
+          boy.vy += 1180 * dt;
+          if (boy.vy > boy.maxFallVy) boy.maxFallVy = boy.vy;
+        }
+
+        boy.x += boy.vx * dt;
+        boy.y += boy.vy * dt;
+
+        // Ground collision with smooth spring-damped landing & heavy thud
+        if (boy.y >= groundNow && boy.vy >= 0 && groundNow < h * 1.05) {
+          if (!boy.grounded) {
+            const impact = Math.min(1.6, Math.max(0.2, boy.maxFallVy / 460));
+            const fallDist = boy.y - boy.fallStartY;
+            if (boy.maxFallVy > 220 || fallDist > 55) {
+              boy.squashX = 1.0 + 0.24 * Math.min(1, impact);
+              boy.stretchY = 1.0 - 0.26 * Math.min(1, impact);
+              boy.landRecovery = Math.min(0.32, 0.12 + impact * 0.12);
+              boy.state = 'LAND';
+              spawnDust(boy.x, groundNow, Math.floor(4 + impact * 5), Math.min(1.8, impact + 0.4));
+              if (boy.maxFallVy > 340 || fallDist > 90) {
+                playThud(impact);
+              }
+            }
+          }
+          boy.y = groundNow;
+          boy.vy = 0;
+          boy.grounded = true;
+          boy.maxFallVy = 0;
+        } else if (boy.grounded && groundNow > boy.y + 6 && groundNow < boy.y + 26) {
+          // Smooth downward slope follow (prevents snappy stair teleporting)
+          boy.y += (groundNow - boy.y) * Math.min(1, dt * 16);
+        } else if (boy.y < groundNow - 24) {
+          if (boy.grounded) {
+            boy.fallStartY = boy.y;
+            boy.maxFallVy = 0;
+          }
+          boy.grounded = false;
+          if (boy.state !== 'JUMP' && boy.state !== 'DROP') {
+            boy.state = 'FALL';
+          }
+        }
+      }
+
+      // Keep AR Boy moving right across the screen forever
+      if (useFallback) {
+        const anchorX = w * 0.42;
+        if (boy.x > anchorX) {
+          const excess = boy.x - anchorX;
+          worldScrollX += excess;
+          boy.x = anchorX;
+        }
+      } else {
+        if (boy.x > w + 28) {
+          boy.x = -24;
+          boy.y = getSurfaceY(20, h, w) - 18;
+        }
+      }
+
+      // If he falls off screen bottom, drop back in playfully from upper left
+      if (boy.y > h + 90) {
+        boy.x = Math.max(48, w * 0.14);
+        boy.y = -48;
+        boy.vy = 0;
+        boy.fallStartY = -48;
+        boy.maxFallVy = 0;
+        boy.state = 'DROP';
+      }
+
+      // Update animation cycle & squash/stretch spring back to 1
+      const animRate = boy.state === 'SPRINT' ? 16 : boy.state === 'CLIMB' ? 7.5 : 8.8;
+      boy.cycle += dt * animRate * (Math.max(0.65, boy.vx / 130));
+      boy.stretchY += (1 - boy.stretchY) * Math.min(1, dt * 11);
+      boy.squashX += (1 - boy.squashX) * Math.min(1, dt * 11);
+      const targetLean =
+        boy.state === 'SPRINT' ? 0.46 :
+        boy.state === 'CLIMB' ? 0.1 :
+        boy.state === 'CROUCH' ? 0.34 :
+        boy.state === 'LAND' ? 0.26 :
+        boy.state === 'WALK' ? 0.18 : 0.08;
+      boy.lean += (targetLean - boy.lean) * Math.min(1, dt * 10);
+
+      // Update distance counter
+      totalDistance += (boy.vx * dt) * 0.018;
+      arStateText.textContent = boy.state;
+      distanceText.textContent = `${Math.floor(totalDistance)}m`;
+
+      // Update dust particles
+      for (let i = dustParticles.length - 1; i >= 0; i--) {
+        const p = dustParticles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= dt;
+        if (p.life <= 0) dustParticles.splice(i, 1);
+      }
+
+      // Decay camera pan velocity smoothly
+      cameraPanVelocity *= Math.pow(0.08, dt);
+    }
+
+    /**
+     * Draw Procedural 90s SCUD-inspired Gangly Yellow Cartoon Man ('AR Boy')
+     * No guns, no broken heart symbol.
+     */
+    function drawARBoy(x, y) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(boy.squashX, boy.stretchY);
+
+      const c = boy.cycle;
+      const isSprint = boy.state === 'SPRINT';
+      const isClimb = boy.state === 'CLIMB';
+      const isCrouch = boy.state === 'CROUCH' || boy.state === 'LAND';
+      const isAir = !boy.grounded && !isClimb;
+
+      // Ground contact shadow
+      if (boy.grounded) {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 18, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Torso bob & crouch dip
+      const crouchDip = isCrouch ? 11 : 0;
+      const bob = boy.grounded && !isCrouch ? Math.abs(Math.sin(c)) * (isSprint ? 6.5 : 3.5) : 0;
+      const hipX = 0;
+      const hipY = -31 - bob + crouchDip;
+      const shoulderX = hipX + Math.sin(boy.lean) * 26;
+      const shoulderY = hipY - Math.cos(boy.lean) * 26;
+
+      // Helper for 2-segment gangly limbs with crisp dark ink outline
+      function drawLimb(ax, ay, angle1, len1, angle2, len2, color, width) {
+        const jx = ax + Math.sin(angle1) * len1;
+        const jy = ay + Math.cos(angle1) * len1;
+        const ex = jx + Math.sin(angle1 + angle2) * len2;
+        const ey = jy + Math.cos(angle1 + angle2) * len2;
+
+        ctx.strokeStyle = '#09090b';
+        ctx.lineWidth = width + 2.6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(jx, jy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(jx, jy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        return { ex, ey };
+      }
+
+      // Compute limb angles based on state
+      let lHip = 0, lKnee = 0, rHip = 0, rKnee = 0;
+      let lArm = 0, lElbow = 0, rArm = 0, rElbow = 0;
+
+      if (isClimb) {
+        // Alternating wall/ladder climb cycle
+        const climbPhase = c * 1.15;
+        lHip = 0.9 + Math.sin(climbPhase) * 0.55;
+        lKnee = -1.25 - Math.cos(climbPhase) * 0.25;
+        rHip = 0.9 - Math.sin(climbPhase) * 0.55;
+        rKnee = -1.25 + Math.cos(climbPhase) * 0.25;
+        lArm = Math.PI - 0.55 + Math.sin(climbPhase + Math.PI) * 0.55;
+        lElbow = -0.55 - Math.max(0, Math.cos(climbPhase)) * 0.35;
+        rArm = Math.PI - 0.55 + Math.sin(climbPhase) * 0.55;
+        rElbow = -0.55 - Math.max(0, -Math.cos(climbPhase)) * 0.35;
+      } else if (isCrouch) {
+        lHip = 0.85; lKnee = -1.45;
+        rHip = 0.55; rKnee = -1.3;
+        lArm = -0.7; lElbow = -0.9;
+        rArm = 0.9; rElbow = -0.6;
+      } else if (isAir) {
+        // Outstretched straining mid-air silhouette
+        lHip = 0.95; lKnee = -0.95;
+        rHip = -0.65; rKnee = -0.45;
+        lArm = -1.25; lElbow = -0.45;
+        rArm = 1.45; rElbow = -0.35;
+      } else {
+        const amp = isSprint ? 1.12 : 0.68;
+        lHip = Math.sin(c) * amp;
+        lKnee = Math.max(0, -Math.cos(c)) * -1.2;
+        rHip = Math.sin(c + Math.PI) * amp;
+        rKnee = Math.max(0, -Math.cos(c + Math.PI)) * -1.2;
+        lArm = Math.sin(c + Math.PI) * amp * 1.1;
+        lElbow = isSprint ? 1.25 : 0.72;
+        rArm = Math.sin(c) * amp * 1.1;
+        rElbow = isSprint ? 1.25 : 0.72;
+      }
+
+      // Back Leg & Back Arm
+      const bFoot = drawLimb(hipX, hipY, rHip, 17, rKnee, 17, '#27272a', 5.4);
+      const bHand = drawLimb(shoulderX, shoulderY, rArm, 14, rElbow, 13, '#eab308', 4.6);
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.arc(bHand.ex, bHand.ey, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Oversized dark boot (back)
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.ellipse(bFoot.ex + 3, bFoot.ey, 7.5, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tight robotic-scarecrow torso with dark ink outline
+      ctx.strokeStyle = '#09090b';
+      ctx.lineWidth = 12.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(shoulderX, shoulderY);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 9.5;
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(shoulderX, shoulderY);
+      ctx.stroke();
+
+      // Clean yellow chest accent (NO broken heart symbol)
+      const chestX = (hipX + shoulderX) * 0.55;
+      const chestY = (hipY + shoulderY) * 0.55;
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(chestX + 2, chestY - 2, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Front Leg
+      const fFoot = drawLimb(hipX, hipY, lHip, 17, lKnee, 17, '#18181b', 5.4);
+
+      // Oversized dark boot with yellow toe highlight
+      ctx.fillStyle = '#18181b';
+      ctx.strokeStyle = '#09090b';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(fFoot.ex + 4, fFoot.ey, 8, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(fFoot.ex + 5, fFoot.ey - 1.5);
+      ctx.lineTo(fFoot.ex + 10, fFoot.ey - 0.5);
+      ctx.stroke();
+
+      // Front Arm & dark gloved hand
+      const hand = drawLimb(shoulderX, shoulderY, lArm, 14, lElbow, 13, '#fde047', 4.6);
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.arc(hand.ex, hand.ey, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Neck & Smooth Bright-Yellow 90s Head with visor/brow contour
+      const headX = shoulderX + Math.sin(boy.lean) * 12;
+      const headY = shoulderY - Math.cos(boy.lean) * 13;
+
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY);
+      ctx.lineTo(headX, headY + 6);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(headX, headY, 12.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Visor / brow contour shading
+      ctx.fillStyle = 'rgba(202, 138, 4, 0.35)';
+      ctx.beginPath();
+      ctx.arc(headX, headY - 1, 11.4, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.fill();
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(headX - 6, headY - 3.5);
+      ctx.lineTo(headX + 11.5, headY - 3.5);
+      ctx.stroke();
+
+      // Expressive angular dark eyes & effortful mouth
+      if (!boy.isBlinking) {
+        ctx.fillStyle = '#18181b';
+        ctx.beginPath();
+        ctx.moveTo(headX + 2, headY - 2);
+        ctx.lineTo(headX + 6, headY - 1);
+        ctx.lineTo(headX + 5.5, headY + 2);
+        ctx.lineTo(headX + 2.2, headY + 1.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(headX + 7.5, headY - 1);
+        ctx.lineTo(headX + 10.8, headY - 2);
+        ctx.lineTo(headX + 10.5, headY + 1.5);
+        ctx.lineTo(headX + 7.8, headY + 2);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#18181b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(headX + 2, headY);
+        ctx.lineTo(headX + 5.5, headY);
+        ctx.moveTo(headX + 7.5, headY);
+        ctx.lineTo(headX + 10.8, headY);
+        ctx.stroke();
+      }
+
+      // Effortful mouth expression
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (isClimb || boy.state === 'JUMP') {
+        ctx.ellipse(headX + 6.5, headY + 5, 3, 2, 0, 0, Math.PI * 2);
+      } else if (isSprint) {
+        ctx.moveTo(headX + 2.5, headY + 4.5);
+        ctx.lineTo(headX + 10.5, headY + 3.5);
+      } else {
+        ctx.moveTo(headX + 3, headY + 4.5);
+        ctx.lineTo(headX + 8.5, headY + 4.5);
+      }
+      ctx.stroke();
+
+      // Speed lines when sprinting
+      if (isSprint) {
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+        ctx.lineWidth = 2.5;
+        for (let s = 0; s < 3; s++) {
+          const ly = headY - 4 + s * 16;
+          ctx.beginPath();
+          ctx.moveTo(headX - 24 - s * 5, ly);
+          ctx.lineTo(headX - 42 - s * 8, ly);
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    /**
+     * Optional Debug Overlay showing real-time detected surface heightmap
+     */
+    function drawDebugOverlay(w, h) {
+      ctx.save();
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let x = 0; x < VISION_W; x++) {
+        const sx = (x / (VISION_W - 1)) * w;
+        const sy = smoothedSurface[x] * h;
+        if (x === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+
+      // Translucent highlight below detected surface
+      ctx.lineTo(w, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.12)';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    /**
+     * Main 60fps Game Loop
+     */
+    function gameLoop(now) {
+      if (!isRunning) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+
+      // 1. Draw Background (Live Camera Feed or Simulated Room)
+      if (!useFallback && videoEl.readyState >= 2) {
+        // Cover-fit video onto canvas
+        const vw = videoEl.videoWidth || 1280;
+        const vh = videoEl.videoHeight || 720;
+        const scale = Math.max(w / vw, h / vh);
+        const dw = vw * scale;
+        const dh = vh * scale;
+        ctx.drawImage(videoEl, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      } else {
+        drawFallbackRoom(w, h);
+      }
+
+      // 2. Computer Vision Edge & Surface Detection
+      processVision(w, h);
+
+      // 3. Optional Debug Surface Overlay
+      if (showDebug) {
+        drawDebugOverlay(w, h);
+      }
+
+      // 4. Update & Draw AR Boy + Dust Particles
+      updateBoy(dt, w, h);
+
+      for (const p of dustParticles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = `rgba(255, 255, 255, ${alpha * 0.75})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      drawARBoy(boy.x, boy.y);
+
+      animationId = requestAnimationFrame(gameLoop);
+    }
+
+    // Boot idle animation on start screen
+    resizeIdleCanvas();
+    lastIdleTime = performance.now();
+    idleAnimId = requestAnimationFrame(idleLoop);
+  </script>
+</body>
+</html>
